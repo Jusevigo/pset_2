@@ -33,7 +33,7 @@ models:
                 values: ['AAPL']
 
   - name: fact_aapl_daily
-    description: "Hechos diarios de precios de cierre de AAPL."
+    description: "Precios y volumen diarios de AAPL, con una fila por símbolo y fecha."
     columns:
       - name: DATE_KEY
         description: "Referencia a la dimensión de fechas."
@@ -65,3 +65,18 @@ models:
       - name: INGESTED_AT
         data_tests:
           - not_null
+
+      - name: OPEN_PRICE
+        description: "Precio de apertura de la sesión."
+
+      - name: HIGH_PRICE
+        description: "Precio máximo de la sesión."
+
+      - name: LOW_PRICE
+        description: "Precio mínimo de la sesión."
+
+      - name: ADJ_CLOSE_PRICE
+        description: "Precio de cierre ajustado reportado por Yahoo Finance."
+
+      - name: VOLUME
+        description: "Volumen negociado durante la sesión."

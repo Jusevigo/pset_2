@@ -1,4 +1,3 @@
-
 WITH standardized AS (
 
     SELECT
@@ -6,8 +5,12 @@ WITH standardized AS (
         DATE::DATE AS DATE,
         CLOSE::FLOAT AS CLOSE,
         NULLIF(TRIM(SOURCE), '') AS SOURCE,
-        INGESTED_AT::TIMESTAMP_NTZ AS INGESTED_AT
-
+        INGESTED_AT::TIMESTAMP_NTZ AS INGESTED_AT,
+        OPEN,
+        HIGH,
+        LOW,
+        ADJ_CLOSE,
+        VOLUME
     FROM {{ ref('bronze_aapl_daily') }}
 
 )
@@ -17,10 +20,13 @@ SELECT
     DATE,
     CLOSE,
     SOURCE,
-    INGESTED_AT
-
+    INGESTED_AT,
+    OPEN,
+    HIGH,
+    LOW,
+    ADJ_CLOSE,
+    VOLUME
 FROM standardized
-
 WHERE SYMBOL IS NOT NULL
     AND DATE IS NOT NULL
     AND CLOSE IS NOT NULL

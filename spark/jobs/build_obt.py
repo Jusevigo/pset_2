@@ -174,11 +174,31 @@ def prepare_snowflake_destination(spark):
         SYMBOL VARCHAR(10),
         CLOSE_PRICE FLOAT,
         SOURCE VARCHAR(100),
-        INGESTED_AT TIMESTAMP_NTZ
+        INGESTED_AT TIMESTAMP_NTZ,
+        OPEN_PRICE FLOAT,
+        HIGH_PRICE FLOAT,
+        LOW_PRICE FLOAT,
+        ADJ_CLOSE_PRICE FLOAT,
+        VOLUME NUMBER(38,0)
     )
     """
 
     execute_snowflake_sql(spark, staging_ddl)
+
+    new_columns = (
+        ("OPEN_PRICE", "FLOAT"),
+        ("HIGH_PRICE", "FLOAT"),
+        ("LOW_PRICE", "FLOAT"),
+        ("ADJ_CLOSE_PRICE", "FLOAT"),
+        ("VOLUME", "NUMBER(38,0)"),
+    )
+
+    for column_name, column_type in new_columns:
+        execute_snowflake_sql(
+            spark,
+            f"ALTER TABLE {STAGING_TABLE} "
+            f"ADD COLUMN IF NOT EXISTS {column_name} {column_type}"
+        )
 
     # Limpiar datos de una ejecución anterior
     execute_snowflake_sql(
@@ -255,7 +275,12 @@ def main():
                 F.col("s.SYMBOL").alias("SYMBOL"),
                 F.col("f.CLOSE_PRICE").alias("CLOSE_PRICE"),
                 F.col("f.SOURCE").alias("SOURCE"),
-                F.col("f.INGESTED_AT").alias("INGESTED_AT")
+                F.col("f.INGESTED_AT").alias("INGESTED_AT"),
+                F.col("f.OPEN_PRICE").alias("OPEN_PRICE"),
+                F.col("f.HIGH_PRICE").alias("HIGH_PRICE"),
+                F.col("f.LOW_PRICE").alias("LOW_PRICE"),
+                F.col("f.ADJ_CLOSE_PRICE").alias("ADJ_CLOSE_PRICE"),
+                F.col("f.VOLUME").alias("VOLUME")
             )
         )
 
