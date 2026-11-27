@@ -157,6 +157,25 @@ tasks:
     commands:
       - /opt/spark/bin/spark-submit --conf spark.jars.ivy=/tmp/spark-ivy --packages net.snowflake:snowflake-jdbc:4.4.1 /opt/spark/jobs/build_obt.py
 
+errors:
+  - id: log_pipeline_failure
+    type: io.kestra.plugin.core.log.Log
+    level: ERROR
+    message: |
+      FALLO DEL PIPELINE INGESTA
+
+      Flujo: {{ flow.namespace }}.{{ flow.id }}
+      Ejecucion: {{ execution.id }}
+      Tarea fallida: {{ tasksWithState('FAILED')[0]['taskId'] }}
+      Fecha del registro: {{ taskrun.startDate }}
+      Fecha inicial solicitada: {{ inputs.start_date }}
+      Fecha final solicitada: {{ inputs.end_date }}
+
+      Detalle del error:
+      {{ errorLogs() }}
+
+      Se ha interrumpido el procesamiento normal.
+      Revisar los logs antes de reejecutar el pipeline.
 
 triggers:
   - id: daily_schedule
