@@ -1,4 +1,3 @@
-
 FROM python:3.11-slim
 
 WORKDIR /usr/app
@@ -20,5 +19,6 @@ COPY dbt_project.yml profiles.yml ./
 COPY macros/ ./macros/
 COPY models/ ./models/
 COPY tests/ ./tests/
+COPY seeds/ ./seeds/
 
 CMD ["tail", "-f", "/dev/null"]

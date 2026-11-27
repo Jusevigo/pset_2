@@ -245,6 +245,65 @@ def main():
 
         print(f"Registros en Gold Fact: {total_fact}")
 
+        # --------------------------------------------------
+        # Validar integridad referencial antes de los joins
+        # --------------------------------------------------
+
+        print("Validando claves huérfanas en Gold...")
+
+        # Registros sin correspondencia en DIM_DATE
+        orphan_dates = fact.join(
+            dim_date.select("DATE_KEY"),
+            on="DATE_KEY",
+            how="left_anti"
+        )
+
+        # Registros sin correspondencia en DIM_SYMBOL
+        orphan_symbols = fact.join(
+            dim_symbol.select("SYMBOL_KEY"),
+            on="SYMBOL_KEY",
+            how="left_anti"
+        )
+
+        total_orphan_dates = orphan_dates.count()
+        total_orphan_symbols = orphan_symbols.count()
+
+        print(
+            f"Registros huérfanos respecto a DIM_DATE: "
+            f"{total_orphan_dates}"
+        )
+
+        print(
+            f"Registros huérfanos respecto a DIM_SYMBOL: "
+            f"{total_orphan_symbols}"
+        )
+
+        if total_orphan_dates > 0:
+            print("Ejemplos de claves de fecha huérfanas:")
+
+            orphan_dates.select(
+                "DATE_KEY", "SYMBOL_KEY"
+            ).distinct().show(10, truncate=False)
+
+        if total_orphan_symbols > 0:
+            print("Ejemplos de claves de símbolo huérfanas:")
+
+            orphan_symbols.select(
+                "DATE_KEY", "SYMBOL_KEY"
+            ).distinct().show(10, truncate=False)
+
+        if total_orphan_dates > 0 or total_orphan_symbols > 0:
+            raise ValueError(
+                "Error de integridad referencial en Gold. "
+                f"Registros huérfanos en DIM_DATE: "
+                f"{total_orphan_dates}. "
+                f"Registros huérfanos en DIM_SYMBOL: "
+                f"{total_orphan_symbols}. "
+                "Se cancela la construcción de la OBT."
+            )
+
+        print("Integridad referencial de Gold validada.")
+
         # Construir la OBT mediante PySpark
         obt = (
             fact.alias("f")

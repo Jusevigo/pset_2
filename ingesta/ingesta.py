@@ -4,6 +4,7 @@ from pathlib import Path
 import pandas as pd
 import snowflake.connector
 import yfinance as yf
+import pandas_market_calendars as mcal
 
 
 SYMBOL = "AAPL"
@@ -44,6 +45,7 @@ def extract_data():
         auto_adjust=False,
         progress=False,
         multi_level_index=False,
+        keepna=True
     )
 
     if data.empty:
@@ -58,17 +60,10 @@ def extract_data():
     result = (
         data.loc[:, list(YAHOO_COLUMNS)]
         .rename(columns=YAHOO_COLUMNS)
-        .dropna(subset=["CLOSE"])
         .sort_index()
         .rename_axis("DATE")
         .reset_index()
     )
-
-    if result.empty:
-        raise ValueError("Yahoo Finance no devolvió registros con precio de cierre.")
-
-    if result["DATE"].duplicated().any():
-        raise ValueError(f"Yahoo Finance devolvió fechas duplicadas para {SYMBOL}.")
 
     result["SYMBOL"] = SYMBOL
     result["SOURCE"] = "Yahoo Finance"
@@ -77,6 +72,240 @@ def extract_data():
 
     return result
 
+def diagnose_data_quality(data):
+    """Diagnostica la calidad de los datos sin modificarlos."""
+
+    print("\n" + "=" * 60)
+    print("DIAGNOSTICO DE CALIDAD PREVIO A RAW")
+    print("=" * 60)
+
+    total = len(data)
+
+    print(f"Registros recibidos: {total}")
+    print(f"Fecha inicial: {data['DATE'].min()}")
+    print(f"Fecha final: {data['DATE'].max()}")
+    print(f"Fechas distintas: {data['DATE'].nunique()}")
+
+    # 1. Completitud por columna
+    print("\n1. VALORES FALTANTES")
+
+    missing = pd.DataFrame({
+        "NULOS": data.isna().sum(),
+        "PORCENTAJE": data.isna().mean() * 100,
+    })
+
+    print(missing.round(4).to_string())
+
+    # 2. Duplicados según el grano accion-fecha
+    print("\n2. DUPLICADOS")
+
+    duplicate_mask = data.duplicated(
+        subset=["SYMBOL", "DATE"],
+        keep=False,
+    )
+
+    duplicate_excess = data.duplicated(
+        subset=["SYMBOL", "DATE"],
+        keep="first",
+    ).sum()
+
+    print(f"Registros involucrados: {duplicate_mask.sum()}")
+    print(f"Registros duplicados excedentes: {duplicate_excess}")
+
+    if duplicate_mask.any():
+        print(data.loc[duplicate_mask].to_string(index=False))
+
+    # 3. Validez de precios y volumen
+    print("\n3. VALIDEZ FINANCIERA")
+
+    price_columns = [
+        "OPEN", "HIGH", "LOW", "CLOSE", "ADJ_CLOSE"
+    ]
+
+    for column in price_columns:
+        invalid = (data[column] <= 0).sum()
+        print(f"{column} no positivos: {invalid}")
+
+    print(f"Volumen negativo: {(data['VOLUME'] < 0).sum()}")
+    print(f"Volumen igual a cero: {(data['VOLUME'] == 0).sum()}")
+
+    # 4. Consistencia entre precios OHLC
+    print("\n4. CONSISTENCIA OHLC")
+
+    rules = {
+        "HIGH menor que LOW": data["HIGH"] < data["LOW"],
+        "HIGH menor que OPEN": data["HIGH"] < data["OPEN"],
+        "HIGH menor que CLOSE": data["HIGH"] < data["CLOSE"],
+        "LOW mayor que OPEN": data["LOW"] > data["OPEN"],
+        "LOW mayor que CLOSE": data["LOW"] > data["CLOSE"],
+    }
+
+    for description, mask in rules.items():
+        print(f"{description}: {mask.sum()}")
+
+    inconsistent = pd.DataFrame(rules).any(axis=1)
+
+    print(f"Registros con inconsistencias OHLC: {inconsistent.sum()}")
+
+    # 5. Balance de registros
+    print("\n5. BALANCE DE REGISTROS")
+    print(f"Registros recibidos: {total}")
+    print("Registros descartados durante la ingesta: 0")
+    print(f"Registros disponibles para RAW: {total}")
+
+    print("=" * 60 + "\n")
+
+def diagnose_trading_calendar(data):
+    """Compara las fechas recibidas contra el calendario NASDAQ."""
+
+    print("\n" + "=" * 60)
+    print("DIAGNOSTICO DE COMPLETITUD TEMPORAL")
+    print("=" * 60)
+
+    calendar = mcal.get_calendar("NASDAQ")
+
+    # Yahoo Finance utiliza una fecha final exclusiva.
+    start = pd.Timestamp(START_DATE).normalize()
+    end = pd.Timestamp(END_DATE).normalize() - pd.Timedelta(days=1)
+
+    schedule = calendar.schedule(
+        start_date=start,
+        end_date=end,
+    )
+
+    expected_dates = pd.DatetimeIndex(
+        schedule.index
+    ).normalize()
+
+    observed_dates = pd.DatetimeIndex(
+        pd.to_datetime(data["DATE"].dropna())
+    ).normalize().unique().sort_values()
+
+    missing_dates = expected_dates.difference(observed_dates)
+    unexpected_dates = observed_dates.difference(expected_dates)
+    matched_dates = expected_dates.intersection(observed_dates)
+
+    completeness = (
+        len(matched_dates) / len(expected_dates) * 100
+        if len(expected_dates) > 0
+        else float("nan")
+    )
+
+    print(f"Fecha inicial solicitada: {start.date()}")
+    print(f"Fecha final incluida: {end.date()}")
+    print(f"Sesiones bursatiles esperadas: {len(expected_dates)}")
+    print(f"Fechas observadas: {len(observed_dates)}")
+    print(f"Sesiones coincidentes: {len(matched_dates)}")
+    print(f"Sesiones faltantes: {len(missing_dates)}")
+    print(f"Fechas inesperadas: {len(unexpected_dates)}")
+    print(f"Completitud temporal: {completeness:.4f}%")
+
+    if len(missing_dates) > 0:
+        print("\nFechas faltantes:")
+        for date in missing_dates:
+            print(date.date())
+
+    if len(unexpected_dates) > 0:
+        print("\nFechas inesperadas:")
+        for date in unexpected_dates:
+            print(date.date())
+
+    print("=" * 60 + "\n")
+
+def diagnose_stock_splits(data):
+    """Evalua la consistencia de precios alrededor de splits."""
+
+    print("\n" + "=" * 60)
+    print("DIAGNOSTICO DE STOCK SPLITS")
+    print("=" * 60)
+
+    ticker = yf.Ticker(SYMBOL)
+    splits = ticker.splits.copy()
+
+    # Normalizar fechas de eventos corporativos
+    splits.index = (
+        pd.DatetimeIndex(splits.index)
+        .tz_localize(None)
+        .normalize()
+    )
+
+    start = pd.Timestamp(START_DATE)
+    end = pd.Timestamp(END_DATE)
+
+    splits = splits[
+        (splits.index >= start) &
+        (splits.index < end)
+    ]
+
+    print(f"Splits identificados: {len(splits)}")
+
+    prices = data.copy()
+    prices["DATE"] = pd.to_datetime(prices["DATE"])
+    prices = prices.sort_values("DATE").set_index("DATE")
+
+    prices["RETURN_CLOSE"] = (
+        prices["CLOSE"].pct_change(fill_method=None)
+    )
+
+    prices["RETURN_ADJ_CLOSE"] = (
+        prices["ADJ_CLOSE"].pct_change(fill_method=None)
+    )
+
+    for split_date, ratio in splits.items():
+
+        print(f"\nFecha del split: {split_date.date()}")
+        print(f"Proporcion: {ratio:g}:1")
+
+        theoretical_return = (1 / ratio - 1) * 100
+
+        print(
+            f"Variacion teorica sin ajuste: "
+            f"{theoretical_return:.4f}%"
+        )
+
+        if split_date not in prices.index:
+            print("ADVERTENCIA: fecha no encontrada.")
+            continue
+
+        position = prices.index.get_loc(split_date)
+
+        window = prices.iloc[
+            max(0, position - 2):position + 3
+        ][[
+            "CLOSE",
+            "ADJ_CLOSE",
+            "RETURN_CLOSE",
+            "RETURN_ADJ_CLOSE",
+        ]].copy()
+
+        window["RETURN_CLOSE"] *= 100
+        window["RETURN_ADJ_CLOSE"] *= 100
+
+        print("\nPrecios y rendimientos alrededor del split:")
+        print(window.round(4).to_string())
+
+    # Identificar saltos extremos en toda la serie
+    print("\nSALTOS EXTREMOS DE PRECIOS")
+
+    extreme_returns = prices[
+        prices["RETURN_CLOSE"].abs() >= 0.20
+    ]
+
+    print(
+        f"Rendimientos absolutos >= 20%: "
+        f"{len(extreme_returns)}"
+    )
+
+    if not extreme_returns.empty:
+        print(
+            extreme_returns[[
+                "CLOSE",
+                "RETURN_CLOSE",
+                "RETURN_ADJ_CLOSE",
+            ]].to_string()
+        )
+
+    print("=" * 60 + "\n")
 
 def save_raw_csv(data):
     """Guarda los datos extraídos como archivo CSV."""
@@ -142,7 +371,7 @@ def load_to_snowflake(data):
             (
                 row.SYMBOL,
                 pd.Timestamp(row.DATE).date(),
-                float(row.CLOSE),
+                None if pd.isna(row.CLOSE) else float(row.CLOSE),
                 row.SOURCE,
                 None if pd.isna(row.OPEN) else float(row.OPEN),
                 None if pd.isna(row.HIGH) else float(row.HIGH),
@@ -205,7 +434,22 @@ def load_to_snowflake(data):
 
 def main():
     data = extract_data()
+
+    diagnose_data_quality(data)
+
+    diagnose_trading_calendar(data)
+
+    diagnose_stock_splits(data)
+
     save_raw_csv(data)
+
+    if data.duplicated(subset=["SYMBOL", "DATE"]).any():
+        raise ValueError(
+            "Se detectaron claves duplicadas. "
+            "Los registros originales se conservaron en el CSV. "
+            "Se interrumpe la carga para evitar un MERGE ambiguo."
+        )
+
     load_to_snowflake(data)
 
     print("Proceso de ingesta finalizado correctamente.")
