@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 ENV_FILE = ROOT / ".env"
 ENCODED_FILE = ROOT / ".env_encoded"
+DOCKER_ENV_FILE = ROOT / ".env_docker"
 
 REQUIRED = [
     "SNOWFLAKE_ACCOUNT",
@@ -115,6 +116,19 @@ def main():
         encoding="utf-8"
     )
 
+        # Crear archivo compatible con docker run --env-file.
+    docker_env_lines = [
+        "# Archivo generado automáticamente. No versionar."
+    ]
+
+    for key in ordered_keys:
+        docker_env_lines.append(f"{key}={values[key]}")
+
+    DOCKER_ENV_FILE.write_text(
+        "\n".join(docker_env_lines) + "\n",
+        encoding="utf-8"
+    )
+
     # Crear secretos Base64 para Kestra.
     encoded_lines = [
         "# Generado automáticamente. No versionar."
@@ -136,10 +150,12 @@ def main():
     if os.name == "posix":
         os.chmod(ENV_FILE, 0o600)
         os.chmod(ENCODED_FILE, 0o600)
+        os.chmod(DOCKER_ENV_FILE, 0o600)
 
     print("Archivos de configuración generados correctamente.")
     print(".env: creado.")
     print(".env_encoded: creado.")
+    print(".env_docker: creado.")
     print("No se han mostrado credenciales.")
 
 

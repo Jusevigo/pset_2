@@ -3,6 +3,7 @@
 .env
 .env_encoded
 .env.*
+.env_docker
 
 # Git y configuración local
 .git/

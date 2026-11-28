@@ -4,6 +4,7 @@
 .env_encoded
 .env.*
 !.env.example
+.env_docker
 
 # Python
 __pycache__/
